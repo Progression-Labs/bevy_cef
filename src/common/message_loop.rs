@@ -1,6 +1,6 @@
 use crate::RunOnMainThread;
-use crate::common::WebviewCoreComponentsPlugin;
 use crate::common::ipc::js_emit::IpcRawEventPlugin;
+use crate::common::{WebviewCoreComponentsPlugin, WebviewSource};
 use crate::focus::FocusedWebview;
 use crate::keyboard::CefKeyboardFilter;
 use crate::prelude::BeginFrameInterval;
@@ -122,7 +122,7 @@ pub(crate) struct CefShutDown;
 /// Every platform runs CEF in `external_message_pump` mode: CEF asks for work through
 /// `on_schedule_message_pump_work`, and [`CefDoMessageLoopWork`](https://cef-builds.spotifycdn.com/docs/106.1/cef__app_8h.html#a830ae43dcdffcf4e719540204cefdb61)
 /// runs from a system in the `Main` schedule (throttled to a 4 ms minimum interval, with a
-/// 30 Hz max-delay fallback) while a browser is open, and for [`WINDS_DOWN`] after the start and
+/// 30 Hz max-delay fallback) while there is a webview or an open browser, and for [`WINDS_DOWN`] after the start and
 /// after the last one closed. With none open it does not run: Chromium's own upkeep, every 10 to
 /// 60 s, took up to 10 ms of the app's frame for pages that are not there. What waits is done
 /// when the next browser opens. The CEF UI thread is therefore the Bevy main thread, which is
@@ -487,6 +487,7 @@ fn has_work(browsers: usize, last_open: &mut Option<Instant>, now: Instant) -> b
 
 fn cef_do_message_loop_work(
     browsers: NonSend<Browsers>,
+    webviews: Query<(), With<WebviewSource>>,
     mut last_open: Local<Option<Instant>>,
     receiver: NonSend<MessageLoopWorkingReceiver>,
     mut timer: Local<Option<MessageLoopTimer>>,
@@ -497,7 +498,9 @@ fn cef_do_message_loop_work(
         timer.replace(t);
     }
     if !has_work(
-        browsers.live_browser_count(),
+        // A webview counts before its browser is there: on a profile, CEF makes the context it
+        // needs in its turns.
+        webviews.iter().len() + browsers.live_browser_count(),
         &mut last_open,
         Instant::now(),
     ) {

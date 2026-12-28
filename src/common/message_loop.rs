@@ -122,7 +122,10 @@ pub(crate) struct CefShutDown;
 /// Every platform runs CEF in `external_message_pump` mode: CEF asks for work through
 /// `on_schedule_message_pump_work`, and [`CefDoMessageLoopWork`](https://cef-builds.spotifycdn.com/docs/106.1/cef__app_8h.html#a830ae43dcdffcf4e719540204cefdb61)
 /// runs from a system in the `Main` schedule (throttled to a 4 ms minimum interval, with a
-/// 30 Hz max-delay fallback). The CEF UI thread is therefore the Bevy main thread, which is
+/// 30 Hz max-delay fallback) while a browser is open, and for [`WINDS_DOWN`] after the start and
+/// after the last one closed. With none open it does not run: Chromium's own upkeep, every 10 to
+/// 60 s, took up to 10 ms of the app's frame for pages that are not there. What waits is done
+/// when the next browser opens. The CEF UI thread is therefore the Bevy main thread, which is
 /// why `Browsers` is a `NonSend` resource.
 ///
 /// `multi_threaded_message_loop` is not used: CEF does not support it on macOS, and
@@ -469,7 +472,22 @@ fn keeping_app_signals<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// How long CEF is still given its turns with no browser open: what a start or a close left to do
+/// (the context coming up, a page's storage being written).
+const WINDS_DOWN: Duration = Duration::from_secs(10);
+
+/// Whether CEF gets its turn at `now`. `last_open` is when a browser was last open, or the first
+/// time this was asked.
+fn has_work(browsers: usize, last_open: &mut Option<Instant>, now: Instant) -> bool {
+    if browsers > 0 {
+        *last_open = Some(now);
+    }
+    now.duration_since(*last_open.get_or_insert(now)) < WINDS_DOWN
+}
+
 fn cef_do_message_loop_work(
+    browsers: NonSend<Browsers>,
+    mut last_open: Local<Option<Instant>>,
     receiver: NonSend<MessageLoopWorkingReceiver>,
     mut timer: Local<Option<MessageLoopTimer>>,
     mut max_delay_timer: Local<MessageLoopWorkingMaxDelayTimer>,
@@ -477,6 +495,13 @@ fn cef_do_message_loop_work(
 ) {
     while let Ok(t) = receiver.try_recv() {
         timer.replace(t);
+    }
+    if !has_work(
+        browsers.live_browser_count(),
+        &mut last_open,
+        Instant::now(),
+    ) {
+        return;
     }
     let should_execute =
         timer.as_ref().map(|t| t.is_finished()).unwrap_or(false) || max_delay_timer.is_finished();
@@ -742,6 +767,23 @@ mod macos {
 mod tests {
     use super::*;
     use crate::common::JsEmitEventPlugin;
+
+    /// CEF gets its turns while a browser is open and a while after the start and the last one's
+    /// close, none after that, and again the moment one is open.
+    #[test]
+    fn cef_rests_while_no_browser_is_open() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut last_open = None;
+        assert!(has_work(0, &mut last_open, at(0)), "the start winds down");
+        assert!(has_work(0, &mut last_open, at(9)));
+        assert!(!has_work(0, &mut last_open, at(10)));
+        assert!(!has_work(0, &mut last_open, at(500)));
+        assert!(has_work(1, &mut last_open, at(501)));
+        assert!(has_work(1, &mut last_open, at(900)));
+        assert!(has_work(0, &mut last_open, at(909)), "a close winds down");
+        assert!(!has_work(0, &mut last_open, at(910)));
+    }
 
     /// Asserts that whatever CEF's initialize puts on SIGTERM, SIGINT and SIGHUP is undone: each
     /// signal's disposition after it is the one before it, also when it unwinds, and a signal

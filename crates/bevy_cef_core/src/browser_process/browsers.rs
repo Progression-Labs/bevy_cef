@@ -164,11 +164,7 @@ impl Browsers {
         let browser = browser_host_create_browser_sync(
             Some(&WindowInfo {
                 windowless_rendering_enabled: true as _,
-                // A Linux browser that paints on the CPU keeps its own time, at
-                // `windowless_frame_rate`: asked for its frames it loaded and never painted.
-                external_begin_frame_enabled: (EXTERNAL_BEGIN_FRAME
-                    && (self.gpu_paint || !cfg!(target_os = "linux")))
-                    as _,
+                external_begin_frame_enabled: EXTERNAL_BEGIN_FRAME as _,
                 // macOS GPU OSR: ask CEF to deliver GPU shared textures (IOSurface)
                 // via on_accelerated_paint instead of CPU buffers via on_paint.
                 #[cfg(target_os = "macos")]
@@ -307,9 +303,6 @@ impl Browsers {
     }
 
     pub fn send_external_begin_frame(&self) {
-        if cfg!(target_os = "linux") && !self.gpu_paint {
-            return;
-        }
         for browser in self.browsers.values() {
             browser.host.send_external_begin_frame();
         }

@@ -60,7 +60,7 @@ plist = "1"
 bevy = { workspace = true, features = ["bevy_winit", "bevy_ui", "picking"] }
 cef = { workspace = true }
 bevy_cef_core = { workspace = true, features = ["browser"] }
-wgpu-types = { version = "30", default-features = false }
+wgpu-types = { version = "31", default-features = false }
 async-channel = { version = "2.5" }
 serde = { workspace = true }
 serde_json = { workspace = true }

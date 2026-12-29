@@ -1,4 +1,4 @@
-use crate::common::localhost::asset_loader::CefResponseHandle;
+use crate::common::localhost::asset_loader::{CefResponseHandle, load_response};
 use crate::common::{ResolvedWebviewUri, WebviewSource};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
@@ -108,7 +108,7 @@ fn coming_request(
             let _ = request.responser.0.send_blocking(response);
         } else {
             commands.spawn((
-                CefResponseHandle(asset_server.load(request.uri)),
+                CefResponseHandle(load_response(&asset_server, request.uri)),
                 request.responser,
             ));
         }
